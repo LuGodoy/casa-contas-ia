@@ -1,6 +1,0 @@
-{
-  "summary":  "Plano de implementação totalmente revisado endereçando todas as 20+ falhas críticas, importantes, menores e lacunas identificadas na auditoria técnica (concorrência no Drive, separação entre controle fixo no Firestore e armazenamento dual, MCP sobre Token do usuário respeitando Regras Zero-Trust, anti-duplicidade com índice e Módulo 11, proteção SSRF, proteção contra prompt injection, LGPD, WCAG AA, fuso America/Sao_Paulo, fases de entrega e critérios de aceite).",
-  "updatedAt":  "2026-12-03T20:36:37.532502437Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}
