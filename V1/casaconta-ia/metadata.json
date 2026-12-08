@@ -1,0 +1,6 @@
+{
+  "name": "CasaConta IA",
+  "description": "Controle financeiro familiar colaborativo com leitura de QR Code NFC-e, extração fiscal completa, validação pré-armazenamento, servidor MCP, IA para categorização e chat, e armazenamento dual no Firestore ou Google Drive.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

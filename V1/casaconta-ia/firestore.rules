@@ -1,0 +1,452 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 160;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function userEmailHash() {
+      return hashing.sha256(userEmailLower().toUtf8()).toHexString().lower();
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && userEmailLower() == 'luregistro@gmail.com';
+    }
+
+    function isWhitelistedAdmin() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/authorizedEmails/$(userEmailHash()))
+        && get(/databases/$(database)/documents/authorizedEmails/$(userEmailHash())).data.active == true
+        && get(/databases/$(database)/documents/authorizedEmails/$(userEmailHash())).data.role == 'admin';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || isWhitelistedAdmin();
+    }
+
+    function isAuthorizedUser() {
+      return isBootstrapAdmin() || (
+        isVerified()
+        && exists(/databases/$(database)/documents/authorizedEmails/$(userEmailHash()))
+        && get(/databases/$(database)/documents/authorizedEmails/$(userEmailHash())).data.active == true
+      );
+    }
+
+    function isValidAuthorizedEmail(data) {
+      return data.keys().hasAll(['email', 'role', 'active', 'authorizedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'active', 'displayName', 'authorizedBy', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['admin', 'member']
+        && data.active is bool
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && data.authorizedBy is string && data.authorizedBy.size() >= 3 && data.authorizedBy.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['storageMode', 'driveFolderId', 'driveFolderName', 'monthlyBudget', 'timezone', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['storageMode', 'driveFolderId', 'driveFolderName', 'monthlyBudget', 'timezone', 'updatedBy', 'updatedAt'])
+        && data.storageMode in ['firestore', 'drive']
+        && data.driveFolderId is string && data.driveFolderId.size() <= 128
+        && data.driveFolderName is string && data.driveFolderName.size() <= 120
+        && data.monthlyBudget is number && data.monthlyBudget >= 0
+        && data.timezone is string && data.timezone.size() >= 3 && data.timezone.size() <= 40
+        && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'monthlyLimit', 'isDefault', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'slug', 'monthlyLimit', 'isDefault', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60
+        && data.monthlyLimit is number && data.monthlyLimit >= 0
+        && data.isDefault is bool
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchase(data) {
+      return data.keys().hasAll([
+          'dedupHash', 'status', 'fiscalModel', 'fiscalKey', 'nfceNumber', 'series', 'protocol',
+          'storeName', 'legalName', 'cnpj', 'address', 'city', 'state', 'issuedAt',
+          'competenceMonth', 'qrCodeUrl', 'source', 'grossTotal', 'receiptGlobalDiscount',
+          'otherCharges', 'totalAmount', 'paymentMethod', 'amountPaid', 'changeAmount',
+          'estimatedTaxesTotal', 'itemsCount', 'duplicateOverrideReason',
+          'addedByUid', 'addedByEmail', 'addedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dedupHash', 'status', 'fiscalModel', 'fiscalKey', 'nfceNumber', 'series', 'protocol',
+          'storeName', 'legalName', 'cnpj', 'address', 'city', 'state', 'issuedAt',
+          'competenceMonth', 'qrCodeUrl', 'source', 'grossTotal', 'receiptGlobalDiscount',
+          'otherCharges', 'totalAmount', 'paymentMethod', 'amountPaid', 'changeAmount',
+          'estimatedTaxesTotal', 'itemsCount', 'duplicateOverrideReason',
+          'addedByUid', 'addedByEmail', 'addedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidSha256(data.dedupHash)
+        && data.status in ['active', 'cancelled_sefaz', 'deleted']
+        && data.fiscalModel in ['65', '59', 'manual']
+        && data.fiscalKey is string && data.fiscalKey.size() <= 44
+        && data.nfceNumber is string && data.nfceNumber.size() <= 30
+        && data.series is string && data.series.size() <= 20
+        && data.protocol is string && data.protocol.size() <= 40
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && data.legalName is string && data.legalName.size() <= 180
+        && data.cnpj is string && data.cnpj.size() <= 20
+        && data.address is string && data.address.size() <= 240
+        && data.city is string && data.city.size() <= 80
+        && data.state is string && data.state.size() <= 4
+        && data.issuedAt is string && data.issuedAt.size() >= 8 && data.issuedAt.size() <= 40
+        && data.competenceMonth is string && data.competenceMonth.matches('^\\d{4}-\\d{2}$')
+        && data.qrCodeUrl is string && data.qrCodeUrl.size() <= 600
+        && data.source in ['qr_nfce', 'sefaz_paste', 'receipt_photo', 'manual', 'chat_mcp']
+        && data.grossTotal is number && data.grossTotal >= 0
+        && data.receiptGlobalDiscount is number && data.receiptGlobalDiscount >= 0
+        && data.otherCharges is number && data.otherCharges >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60
+        && data.amountPaid is number && data.amountPaid >= 0
+        && data.changeAmount is number && data.changeAmount >= 0
+        && data.estimatedTaxesTotal is number && data.estimatedTaxesTotal >= 0
+        && data.itemsCount is int && data.itemsCount >= 1 && data.itemsCount <= 500
+        && data.duplicateOverrideReason is string && data.duplicateOverrideReason.size() <= 240
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 160
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+          'purchaseId', 'status', 'storeName', 'city', 'purchasedAt', 'competenceMonth',
+          'productCode', 'rawName', 'canonicalName', 'category', 'quantity', 'rawUnit',
+          'normalizedUnit', 'conversionFactor', 'unitPrice', 'grossItemTotal',
+          'itemDiscount', 'netItemTotal', 'unitNormalizedPrice', 'addedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'purchaseId', 'status', 'storeName', 'city', 'purchasedAt', 'competenceMonth',
+          'productCode', 'rawName', 'canonicalName', 'category', 'categoryId', 'quantity', 'rawUnit',
+          'normalizedUnit', 'conversionFactor', 'unitPrice', 'grossItemTotal',
+          'itemDiscount', 'netItemTotal', 'unitNormalizedPrice', 'addedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.purchaseId)
+        && data.status in ['active', 'cancelled_sefaz', 'deleted']
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && data.city is string && data.city.size() <= 80
+        && data.purchasedAt is string && data.purchasedAt.size() >= 8 && data.purchasedAt.size() <= 40
+        && data.competenceMonth is string && data.competenceMonth.matches('^\\d{4}-\\d{2}$')
+        && data.productCode is string && data.productCode.size() <= 64
+        && data.rawName is string && data.rawName.size() >= 1 && data.rawName.size() <= 200
+        && data.canonicalName is string && data.canonicalName.size() >= 1 && data.canonicalName.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (!('categoryId' in data) || (isValidId(data.categoryId) && data.categoryId.size() <= 60))
+        && data.quantity is number && data.quantity > 0
+        && data.rawUnit is string && data.rawUnit.size() >= 1 && data.rawUnit.size() <= 20
+        && data.normalizedUnit in ['KG', 'LT', 'UN']
+        && data.conversionFactor is number && data.conversionFactor > 0
+        && data.unitPrice is number && data.unitPrice >= 0
+        && data.grossItemTotal is number && data.grossItemTotal >= 0
+        && data.itemDiscount is number && data.itemDiscount >= 0
+        && data.netItemTotal is number && data.netItemTotal >= 0
+        && data.unitNormalizedPrice is number && data.unitNormalizedPrice >= 0
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDedupRecord(data) {
+      return data.keys().hasAll(['purchaseId', 'storeName', 'totalAmount', 'issuedAt', 'addedByEmail', 'createdAt'])
+        && data.keys().hasOnly(['purchaseId', 'storeName', 'totalAmount', 'issuedAt', 'addedByEmail', 'createdAt'])
+        && isValidId(data.purchaseId)
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 160
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.issuedAt is string && data.issuedAt.size() >= 8 && data.issuedAt.size() <= 40
+        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIncome(data) {
+      return data.keys().hasAll([
+          'name', 'amount', 'receivedAt', 'competenceMonth', 'paymentMethod',
+          'notes', 'status', 'addedByUid', 'addedByEmail', 'addedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'amount', 'receivedAt', 'competenceMonth', 'paymentMethod',
+          'notes', 'status', 'addedByUid', 'addedByEmail', 'addedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.amount is number && data.amount > 0
+        && data.receivedAt is string && data.receivedAt.size() >= 8 && data.receivedAt.size() <= 40
+        && data.competenceMonth is string && data.competenceMonth.matches('^\\d{4}-\\d{2}$')
+        && data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60
+        && data.notes is string && data.notes.size() <= 300
+        && data.status in ['active', 'deleted']
+        && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
+        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 160
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductAlias(data) {
+      return data.keys().hasAll(['rawNameUpper', 'canonicalName', 'category', 'normalizedUnit', 'conversionFactor', 'updatedByEmail', 'updatedAt'])
+        && data.keys().hasOnly(['rawNameUpper', 'canonicalName', 'category', 'normalizedUnit', 'conversionFactor', 'updatedByEmail', 'updatedAt'])
+        && data.rawNameUpper is string && data.rawNameUpper.size() >= 1 && data.rawNameUpper.size() <= 200
+        && data.canonicalName is string && data.canonicalName.size() >= 1 && data.canonicalName.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.normalizedUnit in ['KG', 'LT', 'UN']
+        && data.conversionFactor is number && data.conversionFactor > 0
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLock(data) {
+      return data.keys().hasAll(['holderUid', 'holderEmail', 'expiresAtMs', 'acquiredAt'])
+        && data.keys().hasOnly(['holderUid', 'holderEmail', 'expiresAtMs', 'acquiredAt'])
+        && data.holderUid is string && data.holderUid.size() >= 1 && data.holderUid.size() <= 128
+        && data.holderEmail is string && data.holderEmail.size() >= 3 && data.holderEmail.size() <= 160
+        && data.expiresAtMs is int && data.expiresAtMs > 0
+        && data.acquiredAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['action', 'targetType', 'targetId', 'summary', 'actorEmail', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly(['action', 'targetType', 'targetId', 'summary', 'actorEmail', 'actorUid', 'createdAt'])
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 60
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    match /authorizedEmails/{emailHash} {
+      allow get: if isValidSha256(emailHash) && (isAdmin() || (isVerified() && emailHash == userEmailHash()));
+      allow list: if isAdmin();
+      allow create: if isValidSha256(emailHash) && isAdmin()
+        && isValidAuthorizedEmail(incoming())
+        && incoming().authorizedBy == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidSha256(emailHash) && isAdmin()
+        && isValidAuthorizedEmail(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'displayName', 'authorizedBy', 'updatedAt'])
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().authorizedBy == userEmailLower()
+        && incoming().updatedAt == request.time
+        && !(existing().email == 'luregistro@gmail.com' && (incoming().role != 'admin' || incoming().active != true));
+      allow delete: if isValidSha256(emailHash) && isAdmin() && existing().email != 'luregistro@gmail.com';
+    }
+
+    match /config/{configId} {
+      allow get: if isValidId(configId) && isAuthorizedUser();
+      allow list: if false;
+      allow create: if isValidId(configId) && isAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().updatedBy == userEmailLower()
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && isAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['storageMode', 'driveFolderId', 'driveFolderName', 'monthlyBudget', 'timezone', 'updatedBy', 'updatedAt'])
+        && incoming().updatedBy == userEmailLower()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+      allow create: if isValidId(categoryId) && isAuthorizedUser()
+        && isValidCategory(incoming())
+        && incoming().createdBy == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && isAuthorizedUser()
+        && isValidCategory(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'monthlyLimit', 'active', 'updatedAt'])
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().isDefault == existing().isDefault
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+      allow create: if isValidId(purchaseId) && isAuthorizedUser()
+        && isValidPurchase(incoming())
+        && incoming().addedByUid == request.auth.uid
+        && incoming().addedByEmail == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(purchaseId) && isAuthorizedUser()
+        && isValidPurchase(incoming())
+        && (isAdmin() || existing().addedByUid == request.auth.uid)
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().addedByEmail == existing().addedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().fiscalKey == existing().fiscalKey
+        && incoming().dedupHash == existing().dedupHash
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'storeName', 'city', 'paymentMethod', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && existing().status == 'active')
+        );
+      allow delete: if isValidId(purchaseId) && isAdmin();
+    }
+
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+      allow create: if isValidId(itemId) && isAuthorizedUser()
+        && isValidItem(incoming())
+        && 'categoryId' in incoming()
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/purchases/$(incoming().purchaseId));
+      allow update: if isValidId(itemId) && isAuthorizedUser()
+        && isValidItem(incoming())
+        && (isAdmin() || existing().addedByUid == request.auth.uid)
+        && incoming().purchaseId == existing().purchaseId
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['canonicalName', 'category', 'categoryId', 'normalizedUnit', 'conversionFactor', 'unitNormalizedPrice', 'status', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /dedupFiscal/{fiscalKey} {
+      allow get: if isValidId(fiscalKey) && isAuthorizedUser();
+      allow list: if false;
+      allow create: if isValidId(fiscalKey) && isAuthorizedUser()
+        && fiscalKey.matches('^\\d{44}$')
+        && isValidDedupRecord(incoming())
+        && incoming().addedByEmail == userEmailLower()
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/purchases/$(incoming().purchaseId));
+      allow update: if false;
+      allow delete: if isValidId(fiscalKey) && isAdmin();
+    }
+
+    match /dedupSig/{dedupHash} {
+      allow get: if isValidSha256(dedupHash) && isAuthorizedUser();
+      allow list: if false;
+      allow create: if isValidSha256(dedupHash) && isAuthorizedUser()
+        && isValidDedupRecord(incoming())
+        && incoming().addedByEmail == userEmailLower()
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/purchases/$(incoming().purchaseId));
+      allow update: if isValidSha256(dedupHash) && isAuthorizedUser()
+        && isValidDedupRecord(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['purchaseId', 'storeName', 'totalAmount', 'issuedAt', 'addedByEmail'])
+        && incoming().addedByEmail == userEmailLower()
+        && incoming().createdAt == existing().createdAt
+        && existsAfter(/databases/$(database)/documents/purchases/$(incoming().purchaseId));
+      allow delete: if isValidSha256(dedupHash) && isAdmin();
+    }
+
+    match /incomes/{incomeId} {
+      allow get: if isValidId(incomeId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+      allow create: if isValidId(incomeId) && isAuthorizedUser()
+        && isValidIncome(incoming())
+        && incoming().addedByUid == request.auth.uid
+        && incoming().addedByEmail == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(incomeId) && isAuthorizedUser()
+        && isValidIncome(incoming())
+        && (isAdmin() || existing().addedByUid == request.auth.uid)
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().addedByEmail == existing().addedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amount', 'receivedAt', 'competenceMonth', 'paymentMethod', 'notes', 'status', 'updatedAt']);
+      allow delete: if isValidId(incomeId) && isAdmin();
+    }
+
+    match /productAliases/{aliasId} {
+      allow get: if isValidId(aliasId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+      allow create, update: if isValidId(aliasId) && isAuthorizedUser()
+        && isValidProductAlias(incoming())
+        && incoming().updatedByEmail == userEmailLower()
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(aliasId) && isAdmin();
+    }
+
+    match /locks/{lockId} {
+      allow get: if isValidId(lockId) && isAuthorizedUser();
+      allow list: if false;
+      allow create: if isValidId(lockId) && isAuthorizedUser()
+        && isValidLock(incoming())
+        && incoming().holderUid == request.auth.uid
+        && incoming().holderEmail == userEmailLower()
+        && incoming().acquiredAt == request.time;
+      allow update: if isValidId(lockId) && isAuthorizedUser()
+        && isValidLock(incoming())
+        && (existing().holderUid == request.auth.uid || existing().expiresAtMs < request.time.toMillis())
+        && incoming().holderUid == request.auth.uid
+        && incoming().holderEmail == userEmailLower()
+        && incoming().acquiredAt == request.time;
+      allow delete: if isValidId(lockId) && isAuthorizedUser()
+        && (existing().holderUid == request.auth.uid || isAdmin());
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAuthorizedUser()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == userEmailLower()
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "AuthorizedEmail": {
+      "title": "AuthorizedEmail",
+      "description": "Whitelist entry allowing a verified Google email to access the family app.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160, "description": "Normalized lowercase email address" },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "active": { "type": "boolean" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "authorizedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "active", "authorizedBy", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global family configuration including active storage mode and budget limits.",
+      "type": "object",
+      "properties": {
+        "storageMode": { "type": "string", "enum": ["firestore", "drive"] },
+        "driveFolderId": { "type": "string", "maxLength": 128 },
+        "driveFolderName": { "type": "string", "maxLength": 120 },
+        "monthlyBudget": { "type": "number" },
+        "timezone": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storageMode", "driveFolderId", "driveFolderName", "monthlyBudget", "timezone", "updatedBy", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Family expense category with optional monthly budget limit.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 60 },
+        "slug": { "type": "string", "maxLength": 60 },
+        "monthlyLimit": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "monthlyLimit", "isDefault", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Fiscal receipt or manual purchase record with full establishment and payment metadata.",
+      "type": "object",
+      "properties": {
+        "dedupHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "status": { "type": "string", "enum": ["active", "cancelled_sefaz", "deleted"] },
+        "fiscalModel": { "type": "string", "enum": ["65", "59", "manual"] },
+        "fiscalKey": { "type": "string", "maxLength": 44 },
+        "nfceNumber": { "type": "string", "maxLength": 30 },
+        "series": { "type": "string", "maxLength": 20 },
+        "protocol": { "type": "string", "maxLength": 40 },
+        "storeName": { "type": "string", "maxLength": 160 },
+        "legalName": { "type": "string", "maxLength": 180 },
+        "cnpj": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 4 },
+        "issuedAt": { "type": "string", "maxLength": 40 },
+        "competenceMonth": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "qrCodeUrl": { "type": "string", "maxLength": 600 },
+        "source": { "type": "string", "enum": ["qr_nfce", "sefaz_paste", "receipt_photo", "manual", "chat_mcp"] },
+        "grossTotal": { "type": "number" },
+        "receiptGlobalDiscount": { "type": "number" },
+        "otherCharges": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 60 },
+        "amountPaid": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "estimatedTaxesTotal": { "type": "number" },
+        "itemsCount": { "type": "integer" },
+        "duplicateOverrideReason": { "type": "string", "maxLength": 240 },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "addedByEmail": { "type": "string", "maxLength": 160 },
+        "addedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dedupHash", "status", "fiscalModel", "fiscalKey", "nfceNumber", "series", "protocol",
+        "storeName", "legalName", "cnpj", "address", "city", "state", "issuedAt",
+        "competenceMonth", "qrCodeUrl", "source", "grossTotal", "receiptGlobalDiscount",
+        "otherCharges", "totalAmount", "paymentMethod", "amountPaid", "changeAmount",
+        "estimatedTaxesTotal", "itemsCount", "duplicateOverrideReason",
+        "addedByUid", "addedByEmail", "addedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "PurchaseItem": {
+      "title": "PurchaseItem",
+      "description": "Individual line item extracted from a purchase with normalized unit pricing.",
+      "type": "object",
+      "properties": {
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "cancelled_sefaz", "deleted"] },
+        "storeName": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 80 },
+        "purchasedAt": { "type": "string", "maxLength": 40 },
+        "competenceMonth": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "productCode": { "type": "string", "maxLength": 64 },
+        "rawName": { "type": "string", "maxLength": 200 },
+        "canonicalName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "categoryId": { "type": "string", "maxLength": 60, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quantity": { "type": "number" },
+        "rawUnit": { "type": "string", "maxLength": 20 },
+        "normalizedUnit": { "type": "string", "enum": ["KG", "LT", "UN"] },
+        "conversionFactor": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "grossItemTotal": { "type": "number" },
+        "itemDiscount": { "type": "number" },
+        "netItemTotal": { "type": "number" },
+        "unitNormalizedPrice": { "type": "number" },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "purchaseId", "status", "storeName", "city", "purchasedAt", "competenceMonth",
+        "productCode", "rawName", "canonicalName", "category", "categoryId", "quantity", "rawUnit",
+        "normalizedUnit", "conversionFactor", "unitPrice", "grossItemTotal",
+        "itemDiscount", "netItemTotal", "unitNormalizedPrice", "addedByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DedupRecord": {
+      "title": "DedupRecord",
+      "description": "Deduplication index entry linking a fiscal key or signature hash to a purchase.",
+      "type": "object",
+      "properties": {
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "storeName": { "type": "string", "maxLength": 160 },
+        "totalAmount": { "type": "number" },
+        "issuedAt": { "type": "string", "maxLength": 40 },
+        "addedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["purchaseId", "storeName", "totalAmount", "issuedAt", "addedByEmail", "createdAt"]
+    },
+    "Income": {
+      "title": "Income",
+      "description": "Family income entry.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 140 },
+        "amount": { "type": "number" },
+        "receivedAt": { "type": "string", "maxLength": 40 },
+        "competenceMonth": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "paymentMethod": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "deleted"] },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "addedByEmail": { "type": "string", "maxLength": 160 },
+        "addedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "amount", "receivedAt", "competenceMonth", "paymentMethod",
+        "notes", "status", "addedByUid", "addedByEmail", "addedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ProductAlias": {
+      "title": "ProductAlias",
+      "description": "Deterministic family cache mapping raw receipt descriptions to canonical product names and categories.",
+      "type": "object",
+      "properties": {
+        "rawNameUpper": { "type": "string", "maxLength": 200 },
+        "canonicalName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "normalizedUnit": { "type": "string", "enum": ["KG", "LT", "UN"] },
+        "conversionFactor": { "type": "number" },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rawNameUpper", "canonicalName", "category", "normalizedUnit", "conversionFactor", "updatedByEmail", "updatedAt"]
+    },
+    "StorageLock": {
+      "title": "StorageLock",
+      "description": "Optimistic concurrency lock for Google Drive writes.",
+      "type": "object",
+      "properties": {
+        "holderUid": { "type": "string", "maxLength": 128 },
+        "holderEmail": { "type": "string", "maxLength": 160 },
+        "expiresAtMs": { "type": "integer" },
+        "acquiredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["holderUid", "holderEmail", "expiresAtMs", "acquiredAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail of critical financial and administrative events.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 60 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "targetType", "targetId", "summary", "actorEmail", "actorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/authorizedEmails/{emailHash}": {
+      "schema": { "$ref": "#/entities/AuthorizedEmail" },
+      "description": "Authorized family member and admin emails keyed by SHA-256 hex of lowercased email."
+    },
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Family storage mode (firestore or drive) and budget configuration."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Customizable family categories."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Purchases and fiscal receipts."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/PurchaseItem" },
+      "description": "Line items linked to purchases."
+    },
+    "/dedupFiscal/{fiscalKey}": {
+      "schema": { "$ref": "#/entities/DedupRecord" },
+      "description": "Unique index of 44-digit fiscal keys to prevent duplicate receipts."
+    },
+    "/dedupSig/{dedupHash}": {
+      "schema": { "$ref": "#/entities/DedupRecord" },
+      "description": "Deduplication signature index for receipts without fiscal keys and cross-mode detection."
+    },
+    "/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/Income" },
+      "description": "Family income records."
+    },
+    "/productAliases/{aliasId}": {
+      "schema": { "$ref": "#/entities/ProductAlias" },
+      "description": "Cached product normalization and category mappings."
+    },
+    "/locks/{lockId}": {
+      "schema": { "$ref": "#/entities/StorageLock" },
+      "description": "Distributed write lock for Drive storage mode."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries."
+    }
+  }
+}
