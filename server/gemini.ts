@@ -9,7 +9,14 @@ import {
   PurchaseSource,
 } from '../src/shared/types.ts';
 
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+export const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+export const GEMINI_FALLBACK_MODEL = (
+  process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite'
+).trim();
+
+export function getGeminiModelChain(): string[] {
+  return Array.from(new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean)));
+}
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -33,6 +40,32 @@ export function getGeminiClient(): GoogleGenAI {
   return cachedClient;
 }
 
+function extractErrorInfo(error: unknown): { status?: number; message: string } {
+  const err = error as { status?: number; code?: number; message?: string } | null;
+  const status = typeof err?.status === 'number' ? err.status : typeof err?.code === 'number' ? err.code : undefined;
+  const message = error instanceof Error ? error.message : String(error || '');
+  return { status, message };
+}
+
+function isNonRetryableAuthError(error: unknown): boolean {
+  const { status, message } = extractErrorInfo(error);
+  if (status === 401 || status === 403) return true;
+  return /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(message);
+}
+
+function isFastFailoverError(error: unknown): boolean {
+  const { status, message } = extractErrorInfo(error);
+  if (status === 429 || status === 404 || status === 503) return true;
+  return /RESOURCE_EXHAUSTED|quota|rate limit|overloaded|UNAVAILABLE|not found|not supported/i.test(
+    message
+  );
+}
+
+function isThinkingConfigError(error: unknown): boolean {
+  const { status, message } = extractErrorInfo(error);
+  return status === 400 && /thinking|thinkingConfig|thinkingLevel/i.test(message);
+}
+
 export async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -40,12 +73,86 @@ export async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): 
       return await fn();
     } catch (error) {
       lastError = error;
-      if (attempt < maxRetries) {
-        const delayMs = 500 * Math.pow(2, attempt);
-        await new Promise((r) => setTimeout(r, delayMs));
+      if (isNonRetryableAuthError(error) || attempt >= maxRetries) {
+        break;
       }
+      const delayMs = 500 * Math.pow(2, attempt);
+      await new Promise((r) => setTimeout(r, delayMs));
     }
   }
+  throw lastError;
+}
+
+type GenerateContentParams = Parameters<GoogleGenAI['models']['generateContent']>[0];
+type GenerateContentResult = Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
+
+/**
+ * Calls Gemini using the primary model and automatically falls back to
+ * GEMINI_FALLBACK_MODEL (default: gemini-3.1-flash-lite) when the primary fails
+ * due to instability, rate limits (429), quota exhaustion, or server errors (5xx).
+ */
+export async function generateContentWithFallback(
+  params: Omit<GenerateContentParams, 'model'>,
+  options?: { maxRetriesPerModel?: number }
+): Promise<GenerateContentResult> {
+  const ai = getGeminiClient();
+  const models = getGeminiModelChain();
+  const maxRetries = options?.maxRetriesPerModel ?? 1;
+  let lastError: unknown;
+
+  for (let idx = 0; idx < models.length; idx++) {
+    const model = models[idx];
+    const hasNext = idx < models.length - 1;
+    try {
+      return await (async () => {
+        let attemptErr: unknown;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          try {
+            return await ai.models.generateContent({ ...params, model });
+          } catch (error) {
+            attemptErr = error;
+            if (isNonRetryableAuthError(error)) {
+              throw error;
+            }
+            // Some fallback/lite models may not support thinkingConfig; retry once without it.
+            if (isThinkingConfigError(error) && params.config && 'thinkingConfig' in params.config) {
+              const { thinkingConfig: _omitted, ...restConfig } = params.config as Record<
+                string,
+                unknown
+              >;
+              return await ai.models.generateContent({
+                ...params,
+                model,
+                config: restConfig as GenerateContentParams['config'],
+              });
+            }
+            // Fail over immediately to fallback model on 429/quota/503/404
+            if (hasNext && isFastFailoverError(error)) {
+              throw error;
+            }
+            if (attempt < maxRetries) {
+              const delayMs = 450 * Math.pow(2, attempt);
+              await new Promise((r) => setTimeout(r, delayMs));
+            }
+          }
+        }
+        throw attemptErr;
+      })();
+    } catch (error) {
+      lastError = error;
+      if (isNonRetryableAuthError(error) || !hasNext) {
+        throw error;
+      }
+      const { status, message } = extractErrorInfo(error);
+      console.warn(
+        `[Gemini Fallback] Modelo "${model}" falhou (${status ?? 'err'}: ${message.slice(
+          0,
+          140
+        )}). Alternando para "${models[idx + 1]}".`
+      );
+    }
+  }
+
   throw lastError;
 }
 
@@ -188,7 +295,6 @@ export async function extractReceiptFromTextOrHtml(
   source: PurchaseSource,
   qrCodeUrl = ''
 ): Promise<PurchaseDraft> {
-  const ai = getGeminiClient();
   const maskedContent = maskSensitiveCpf(rawContent).slice(0, 120000);
   const categoryList =
     categories.length > 0 ? categories : DEFAULT_FAMILY_CATEGORIES.map((c) => c.name);
@@ -205,18 +311,15 @@ ${buildAliasPromptHint(aliases)}
 6. Extraia descontos por item (itemDiscount) e desconto global do cupom (receiptGlobalDiscount) separadamente sem duplicar descontos.
 7. Extraia os tributos incidentes estimados (Lei 12.741/2012) em estimatedTaxesTotal.`;
 
-  const response = await withGeminiRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: `Extraia todos os dados fiscais e itens da nota abaixo:\n\n${maskedContent}`,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: receiptExtractionSchema,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    })
-  );
+  const response = await generateContentWithFallback({
+    contents: `Extraia todos os dados fiscais e itens da nota abaixo:\n\n${maskedContent}`,
+    config: {
+      systemInstruction,
+      responseMimeType: 'application/json',
+      responseSchema: receiptExtractionSchema,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    },
+  });
 
   const parsed = JSON.parse((response.text || '{}').trim()) as Record<string, unknown>;
   return normalizeExtractedDraft(parsed, source, qrCodeUrl, aliases);
@@ -228,7 +331,6 @@ export async function extractReceiptFromImageOrPdf(
   categories: string[],
   aliases: ProductAliasRecord[]
 ): Promise<PurchaseDraft> {
-  const ai = getGeminiClient();
   const categoryList =
     categories.length > 0 ? categories : DEFAULT_FAMILY_CATEGORIES.map((c) => c.name);
 
@@ -241,23 +343,20 @@ Regras:
 4. Reutilize mapeamentos conhecidos quando aplicável:
 ${buildAliasPromptHint(aliases)}`;
 
-  const response = await withGeminiRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: {
-        parts: [
-          { inlineData: { mimeType, data: base64Data } },
-          { text: 'Extraia todas as informações fiscais e todos os itens deste cupom fiscal.' },
-        ],
-      },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: receiptExtractionSchema,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-      },
-    })
-  );
+  const response = await generateContentWithFallback({
+    contents: {
+      parts: [
+        { inlineData: { mimeType, data: base64Data } },
+        { text: 'Extraia todas as informações fiscais e todos os itens deste cupom fiscal.' },
+      ],
+    },
+    config: {
+      systemInstruction,
+      responseMimeType: 'application/json',
+      responseSchema: receiptExtractionSchema,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+    },
+  });
 
   const parsed = JSON.parse((response.text || '{}').trim()) as Record<string, unknown>;
   return normalizeExtractedDraft(parsed, 'receipt_photo', '', aliases);
@@ -268,7 +367,6 @@ export async function categorizeManualItemsWithAi(
   categories: string[],
   aliases: ProductAliasRecord[]
 ): Promise<{ rawName: string; canonicalName: string; category: string }[]> {
-  const ai = getGeminiClient();
   const categoryList =
     categories.length > 0 ? categories : DEFAULT_FAMILY_CATEGORIES.map((c) => c.name);
 
@@ -285,19 +383,16 @@ export async function categorizeManualItemsWithAi(
     },
   };
 
-  const response = await withGeminiRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: JSON.stringify(items),
-      config: {
-        systemInstruction: `Normaliza nomes de itens comprados e classifica cada item em uma destas categorias: ${categoryList.join(', ')}.
+  const response = await generateContentWithFallback({
+    contents: JSON.stringify(items),
+    config: {
+      systemInstruction: `Normaliza nomes de itens comprados e classifica cada item em uma destas categorias: ${categoryList.join(', ')}.
 Mapeamentos existentes:\n${buildAliasPromptHint(aliases)}`,
-        responseMimeType: 'application/json',
-        responseSchema: schema,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    })
-  );
+      responseMimeType: 'application/json',
+      responseSchema: schema,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    },
+  });
 
   return JSON.parse((response.text || '[]').trim()) as {
     rawName: string;
@@ -307,17 +402,13 @@ Mapeamentos existentes:\n${buildAliasPromptHint(aliases)}`,
 }
 
 export async function generateMonthlyAiInsight(summaryData: Record<string, unknown>): Promise<string> {
-  const ai = getGeminiClient();
-  const response = await withGeminiRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: `Com base exclusivamente nos números reais deste mês da família abaixo, escreva um resumo executivo curto (3 a 4 frases objetivas em português) destacando saldo, principais categorias de gasto, tributos incidentes estimados e uma dica prática de economia.\n\nDados:\n${JSON.stringify(summaryData)}`,
-      config: {
-        systemInstruction:
-          'Você é um consultor financeiro doméstico objetivo. Nunca invente valores não presentes no JSON.',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    })
-  );
+  const response = await generateContentWithFallback({
+    contents: `Com base exclusivamente nos números reais deste mês da família abaixo, escreva um resumo executivo curto (3 a 4 frases objetivas em português) destacando saldo, principais categorias de gasto, tributos incidentes estimados e uma dica prática de economia.\n\nDados:\n${JSON.stringify(summaryData)}`,
+    config: {
+      systemInstruction:
+        'Você é um consultor financeiro doméstico objetivo. Nunca invente valores não presentes no JSON.',
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    },
+  });
   return (response.text || '').trim();
 }

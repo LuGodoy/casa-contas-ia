@@ -18,7 +18,7 @@ import {
   PurchaseItemDraft,
 } from '../src/shared/types.ts';
 import { sha256Hex, VerifiedUserContext } from './auth.ts';
-import { GEMINI_MODEL, getGeminiClient, withGeminiRetry } from './gemini.ts';
+import { generateContentWithFallback } from './gemini.ts';
 import {
   buildPurchasePersistencePayload,
   createActiveStorageAdapter,
@@ -685,7 +685,6 @@ export async function runMcpChatTurn(
   toolsUsed: string[];
   pendingAction: PendingChatAction | null;
 }> {
-  const ai = getGeminiClient();
   const todaySp = getSaoPauloParts();
   const systemInstruction = `Você é o assistente financeiro familiar do CasaConta IA.
 Hoje é ${todaySp.dateOnly} (fuso America/Sao_Paulo, mês atual ${todaySp.competenceMonth}).
@@ -707,17 +706,14 @@ Regras:
   let pendingAction: PendingChatAction | null = null;
 
   for (let round = 0; round < 5; round++) {
-    const response = await withGeminiRetry(() =>
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: contents as never,
-        config: {
-          systemInstruction,
-          tools: [{ functionDeclarations: CHAT_MCP_FUNCTION_DECLARATIONS }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      })
-    );
+    const response = await generateContentWithFallback({
+      contents: contents as never,
+      config: {
+        systemInstruction,
+        tools: [{ functionDeclarations: CHAT_MCP_FUNCTION_DECLARATIONS }],
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
 
     const calls = response.functionCalls;
     const modelContent = response.candidates?.[0]?.content;
